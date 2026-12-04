@@ -17,7 +17,8 @@
 //
 // scripts/opencode2.mjs is the one copy that is edited. Every package that
 // has it carries the same bytes as packages/<name>/opencode2.mjs, and
-// scripts/check.mjs fails when a copy differs.
+// scripts/check.mjs fails when a copy differs. This copy carries three local
+// patches (see THIRD_PARTY_NOTICES.md); re-apply them when syncing upstream.
 
 import { readFileSync } from "node:fs"
 import * as v1 from "./opencode.mjs"
@@ -263,6 +264,12 @@ async function setupPlugin(ctx, fn, live) {
   const current = new Map()
   const saved = new Map()
   const signingIn = new Map()
+  // a sign-in the host never finishes (a cancelled code prompt) must not
+  // suppress saves forever, so a count lapses after 10 minutes
+  const signIns = (id) => {
+    const s = signingIn.get(id)
+    return s && Date.now() - s.at < 10 * 60 * 1000 ? s.n : 0
+  }
   const storeKey = (id, key) => `v1auth/${id}/${key}`
 
   const client = {
@@ -273,12 +280,12 @@ async function setupPlugin(ctx, fn, live) {
         const cur = id && current.get(id)
         // a sign-in's own saves belong to the credential it is about to
         // make, not the one that was active when it started
-        if (!cur || !body || signingIn.get(id) > 0) return { data: true }
+        if (!cur || !body || signIns(id) > 0) return { data: true }
         const entry = { fp: cur.fp, auth: body }
         saved.set(storeKey(id, cur.key), entry)
         await Promise.resolve()
           .then(() => ctx.storage?.set?.(storeKey(id, cur.key), entry))
-          .catch(() => {})
+          .catch((e) => console.error(`${pkg.name}: the renewed token could not be saved: ${e?.message ?? e}`))
         return { data: true }
       },
       async get() {
@@ -334,8 +341,12 @@ async function setupPlugin(ctx, fn, live) {
       const name = a?.name ?? a?.email ?? a?.metadata?.name ?? a?.metadata?.email ?? a?.account
       return typeof name === "string" && name ? name : undefined
     }
-    const begin = () => signingIn.set(authID, (signingIn.get(authID) ?? 0) + 1)
-    const end = () => signingIn.set(authID, Math.max(0, (signingIn.get(authID) ?? 1) - 1))
+    const begin = () => signingIn.set(authID, { n: signIns(authID) + 1, at: Date.now() })
+    const end = () => {
+      const n = Math.max(0, signIns(authID) - 1)
+      if (n) signingIn.set(authID, { n, at: Date.now() })
+      else signingIn.delete(authID)
+    }
     const title = record(providers[authID]).name
     // 2.x runs a transform again on every reload, from nothing
     await ctx.integration.transform((editor) => {
@@ -573,7 +584,7 @@ async function setupPlugin(ctx, fn, live) {
         }
       } catch {}
     })()
-  void refresh()
+  void refresh().catch(() => {})
 }
 
 export async function setup(ctx, mod = v1) {
