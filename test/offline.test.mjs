@@ -596,11 +596,12 @@ test("refresh 钩子：oauth 账号续期并保留 AK/项目字段；api 账号�
 
 // ---- 续期失败与存回宿主 -----------------------------------------------------
 
-test("auth hook：声明 rotating（Meoo 每次续期都换新的 refresh token）", async () => {
+test("auth hook：声明 rotating（每代 token 一次性）与 single（登录存回同一账号）", async () => {
   // 实测 2026-11：登录时的 refresh token 指纹在一次自动续期后就变了。旧的立刻
   // 作废，所以这个登录态不能被复制出去并行续期。
   const { hooks } = await plugin()
   assert.equal(hooks.auth.rotating, true)
+  assert.equal(hooks.auth.single, true)
   assert.equal(typeof hooks.auth.refreshLead, "number")
 })
 
@@ -1068,6 +1069,22 @@ test("bindCookieSignIn：绑定成功保留 OAuth 字段、仅新增 webCookie",
     assert.equal(r.userId, "u1")
     assert.equal(r.webCookie, WEB_COOKIE)
     assert.equal(mock.calls.length, 1) // 已有 userId，不再取 identity
+  }, [[/\/api\/v1\/user\/me/, () => json({ data: { user_id: "u1", username: "Fishundersea" } })]])
+})
+
+test("bindCookieSignIn：宿主没有 auth.get 时用钩子见过的账号兜底", async () => {
+  // magpie 的 client 只有 auth.set/remove，auth.get 是返回 {data: undefined} 的桩。
+  const client = { auth: { async set() {}, async get() { return { data: undefined } } } }
+  const hooks = await MeooAuthPlugin({ client })
+  await hooks.auth.loader(async () => OAUTH_ACCOUNT)
+  await withFetch(async (mock) => {
+    const m = hooks.auth.methods.find((x) => String(x.label).startsWith("绑定网页 Cookie"))
+    const r = await (await m.authorize({ webCookie: WEB_COOKIE })).callback(undefined)
+    assert.equal(r.type, "success", JSON.stringify(r))
+    assert.equal(r.webCookie, WEB_COOKIE)
+    assert.equal(r.access, "acc-1")
+    assert.equal(r.refresh, "ref-1")
+    assert.equal(mock.calls.length, 1) // 账号未过期，不续期，只校验 Cookie
   }, [[/\/api\/v1\/user\/me/, () => json({ data: { user_id: "u1", username: "Fishundersea" } })]])
 })
 

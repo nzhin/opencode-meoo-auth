@@ -1020,7 +1020,11 @@ function bindCookieSignIn(ctx) {
           return { type: "failed", error: "Cookie 缺少必要字段：需同时包含 oneday_sid 与 login_oneday_ticket。请在 F12 → Network 复制发往 meoo.com 接口的 Request Headers 中的 Cookie 整行" }
         }
         const got = await ctx?.client?.auth?.get?.({ path: { id: PROVIDER_ID } }).catch(() => undefined)
-        const stored = (got && typeof got === "object" && "data" in got ? got.data : got) || null
+        let stored = (got && typeof got === "object" && "data" in got ? got.data : got) || null
+        // 宿主没有 auth.get（magpie）时用钩子见到的最近账号；先续期补齐一代，
+        // 免得把已被轮换掉的旧 refresh token 原样存回去。不传 client：登录过程中
+        // 不写宿主，结果由宿主保存。
+        if (!stored && ctx?.account) stored = (await currentAuth({ client: null }, ctx.account)).a
         if (!stored || typeof stored !== "object") {
           return { type: "failed", error: "还没有已登录的 Meoo 账号：请先用浏览器授权登录一次，再绑定网页 Cookie" }
         }
@@ -1345,7 +1349,9 @@ function gatewayFetch() {
 }
 
 export const MeooAuthPlugin = async ({ client }) => {
-  const ctx = { client }
+  // magpie 的 client 只有 auth.set / auth.remove，没有 auth.get；「绑定网页 Cookie」
+  // 拿不到已存账号，所以各钩子收到的 auth 里留一份最近的，供登录入口兜底。
+  const ctx = { client, account: null }
 
   return {
     config: async (config) => {
@@ -1362,6 +1368,7 @@ export const MeooAuthPlugin = async ({ client }) => {
     provider: {
       id: PROVIDER_ID,
       async models(provider, { auth } = {}) {
+        if (auth) ctx.account = auth
         try {
           let ak = ""
           if (auth?.type === "api") ak = auth.key || ""
@@ -1387,7 +1394,12 @@ export const MeooAuthPlugin = async ({ client }) => {
       // HTTP 400 invalid_grant，且无法自愈。宿主读到 rotating: true 就不会把它
       // 带去同步或备份（magpie-community/plugins#884）。
       rotating: true,
+      // 一个 Meoo 账号只有一份登录态、一个项目 AK：三种登录方式都在改同一份凭据。
+      // 宿主据此把登录存回已有账号，而不是在「绑定网页 Cookie」时另建一个账号——
+      // 两个账号会共用同一个一次性的 refresh token，续期必然互相作废。
+      single: true,
       async refresh(auth) {
+        if (auth) ctx.account = auth
         if (auth?.type !== "oauth" || !auth.refresh) return undefined
         const { a, didRenew } = await currentAuth(ctx, auth, true)
         if (!didRenew) return undefined
@@ -1409,6 +1421,7 @@ export const MeooAuthPlugin = async ({ client }) => {
       // 接口没给批次明细时退回一条聚合窗口（分母 = 当前有效总量 = 剩余 + 已用 + 冻结）。
       async usage(getAuth) {
         const auth = await getAuth()
+        if (auth) ctx.account = auth
         if (!auth) throw new Error("还没有连接 Meoo")
         if (auth.type === "api") {
           throw new Error("手填的项目服务 AK 读不到积分账户；要用余额卡，请用浏览器授权登录一次")
@@ -1495,10 +1508,13 @@ export const MeooAuthPlugin = async ({ client }) => {
       // 每日签到：有网页 Cookie 走官方 /api/mc/entitlement/init（Cookie 会话，非 Bearer）；
       // 无 Cookie 按登录方式退到只读判定（OAuth）或不可用（手填 AK）。见 checkinAccount。
       async checkin(getAuth) {
-        return await checkinAccount(ctx, await getAuth())
+        const auth = await getAuth()
+        if (auth) ctx.account = auth
+        return await checkinAccount(ctx, auth)
       },
       async loader(getAuth) {
         const auth = await getAuth()
+        if (auth) ctx.account = auth
         if (auth?.type === "api") return auth.key ? { baseURL: gatewayBase(), apiKey: auth.key, fetch: gatewayFetch() } : {}
         if (auth?.type !== "oauth") return {}
         try {
