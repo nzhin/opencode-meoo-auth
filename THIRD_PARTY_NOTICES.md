@@ -32,8 +32,10 @@
   （`opencode-raccoon-auth` 包内同名字节）
 - 许可证：MIT
 - 使用方式：`opencode2.mjs` 为 OpenCode 2.x 适配层，按该仓库声明
-  「每个包携带同一份字节」的约定整份复制，未做修改。该文件原样声明：
+  「每个包携带同一份字节」的约定整份复制。该文件原样声明：
   它把 1.x 插件（auth.methods / config / provider.models / auth.loader）
   适配成 OpenCode 2.x 的 {id, setup(ctx)} 形态。
+- 本地修补（与上游字节不再一致）：启动刷新失败不再产生未处理异常、登录计数
+  10 分钟超时、存储写入失败记日志。同步上游时需重新应用这三处。
 
 MIT 许可证全文见本包 LICENSE 与上述各上游仓库。

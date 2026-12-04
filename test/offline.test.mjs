@@ -3,6 +3,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { MeooAuthPlugin, _internal } from "../index.mjs"
+import { setup as setupOpenCode2 } from "../opencode2.mjs"
 
 const {
   parseGatewayModels,
@@ -1365,5 +1366,114 @@ test("browserSignIn：授权被拒 → failed；回调服务器会收尾", async
   } finally {
     globalThis.fetch = prev
     delete process.env.MEOO_MAIN_SITE_URL
+  }
+})
+
+// ---- 北京日与每日发放判定 -----------------------------------------------------
+
+test("beijingDayOf：UTC 16:30 是北京次日；无时区的本地日期串按北京时处理", () => {
+  assert.equal(beijingDayOf(Date.UTC(2026, 10, 12, 16, 30)), "2026-11-13")
+  assert.equal(beijingDayOf("2026-11-12T16:30:00Z"), "2026-11-13")
+  assert.equal(beijingDayOf("2026-11-13T00:30:00"), "2026-11-13")
+  assert.equal(beijingDayOf("2026-11-13"), "2026-11-13")
+})
+
+test("hasDailyLoginGrantToday：按北京日判断 DAILY_LOGIN 是否今日发放", () => {
+  const now = Date.UTC(2026, 10, 12, 16, 30) // 北京 11-13 00:30
+  assert.equal(
+    hasDailyLoginGrantToday([{ sourceType: "DAILY_LOGIN", grantDetails: [{ effectiveDate: "2026-11-13T00:30:00" }] }], now),
+    true,
+  )
+  assert.equal(
+    hasDailyLoginGrantToday([{ sourceType: "DAILY_LOGIN", grantDetails: [{ effectiveDate: "2026-11-12T23:59:00" }] }], now),
+    false,
+  )
+  assert.equal(hasDailyLoginGrantToday([{ sourceTypeName: "每日登录赠送积分", effectiveDate: "2026-11-13" }], now), true)
+  assert.equal(hasDailyLoginGrantToday([], now), false)
+})
+
+// ---- 请求体兜底 --------------------------------------------------------------
+
+test("shrinkChatBody：超长历史压到 900 KiB 以内，最后一条原样保留", () => {
+  const body = {
+    model: "m",
+    messages: Array.from({ length: 240 }, (_, i) => ({ role: i % 2 ? "user" : "assistant", content: "x".repeat(12_000) })),
+  }
+  const out = shrinkChatBody(body)
+  assert.ok(bytesOf(out) <= 900 * 1024, `${bytesOf(out)} bytes`)
+  assert.equal(out.messages.at(-1).content, body.messages.at(-1).content)
+})
+
+// ---- OpenCode 2.x 适配层 -----------------------------------------------------
+
+test("opencode2：sdk 钩子把占位 key 换成账号 key，并把请求改到 loader 的 baseURL", async () => {
+  let sdkHook = null
+  const credential = { type: "oauth", access: "acc-1", refresh: "ref-1", expires: Date.now() + 3600_000 }
+  const ctx = {
+    location: { directory: "/tmp" },
+    integration: {
+      connection: {
+        active: async () => ({ type: "credential", id: "c1" }),
+        resolve: async () => credential,
+      },
+      transform: async (fn) => fn({ update() {} }),
+    },
+    provider: { transform: async (fn) => fn({ add() {} }), reload: async () => {} },
+    aisdk: {
+      hook: async (name, fn, opts) => {
+        sdkHook = { name, fn, opts }
+      },
+    },
+    storage: { get: async () => undefined, set: async () => {} },
+    event: { subscribe: async function* () {} },
+    model: { reload: async () => {} },
+  }
+  const v1 = async () => ({
+    config: (cfg) => {
+      cfg.provider = {
+        meoo: {
+          name: "Meoo",
+          npm: "@ai-sdk/openai-compatible",
+          api: "https://config.test/v1",
+          models: { m1: { name: "M1", limit: { context: 1000, output: 100 } } },
+        },
+      }
+    },
+    auth: {
+      provider: "meoo",
+      async loader() {
+        return { baseURL: "https://loader.test/v1", apiKey: "ak-123" }
+      },
+    },
+  })
+  const stop = await setupOpenCode2(ctx, { default: { server: v1 } })
+  try {
+    assert.ok(sdkHook, "sdk 钩子应已注册")
+    assert.equal(sdkHook.opts.providerID, "meoo")
+    const options = { apiKey: "placeholder", baseURL: "https://config.test/v1" }
+    await sdkHook.fn({ options })
+    assert.equal(options.apiKey, "opencode2-v1-key")
+    assert.equal(typeof options.fetch, "function")
+
+    const seen = []
+    const prev = globalThis.fetch
+    globalThis.fetch = async (url, init) => {
+      seen.push({ url, init })
+      return new Response("{}", { status: 200 })
+    }
+    try {
+      await options.fetch("https://config.test/v1/chat/completions", {
+        method: "POST",
+        headers: { authorization: "Bearer opencode2-v1-key" },
+        body: "{}",
+      })
+    } finally {
+      globalThis.fetch = prev
+    }
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].url, "https://loader.test/v1/chat/completions")
+    assert.equal(new Headers(seen[0].init.headers).get("authorization"), "Bearer ak-123")
+  } finally {
+    stop()
   }
 })

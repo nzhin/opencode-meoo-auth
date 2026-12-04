@@ -133,7 +133,6 @@ function clientIdFor(apiBaseUrl) {
   }
 }
 
-const labelOf = (id) => specOf(id).name
 const int = (n, fallback = 0) => {
   const v = Math.trunc(Number(n))
   return Number.isFinite(v) && v >= 0 ? v : fallback
@@ -242,6 +241,7 @@ async function renewToken(a, save) {
       // 抛），若这里已经缓存了它，缓存过期后这一代就彻底丢了——下一次续期会
       // 带着已经作废的旧 token，得到 invalid_grant，看起来和「服务端吊销」一样。
       await save?.({ ...a, ...next })
+      for (const [k, v] of renewed) if (Date.now() - v.at >= KEEP_RENEWED_MS) renewed.delete(k)
       renewed.set(key, { next, at: Date.now() })
       return next
     })().finally(() => renewing.delete(key))
@@ -499,7 +499,7 @@ async function acceptsModel(ak, id) {
       method: "POST",
       headers: { authorization: `Bearer ${ak}`, "content-type": "application/json" },
       body: JSON.stringify({ model: id, messages: [{ role: "user", content: "hi" }], max_tokens: 1, stream: false }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(5_000),
     })
     return res.ok
   } catch {
@@ -775,7 +775,7 @@ function readLegacyState(overrides = {}) {
 function reuseSignIn() {
   return {
     url: "",
-    instructions: "只读复用本机已有的 Meoo 登录态（dsh-meoo-connect 的 $DSH_HOME/meoo/state.json 或 meoo-proxy 的 ~/.meoo-proxy/config.json），不会写入这两个文件。",
+    instructions: "只读复用本机已有的 Meoo 登录态（dsh-meoo-connect 的 $DSH_HOME/meoo/state.json 或 meoo-proxy 的 ~/.meoo-proxy/config.json），不会写入这两个文件。注意：Meoo 的 refresh token 每次续期都会作废旧的，复用后原工具需要重新登录一次。",
     method: "auto",
     async callback() {
       const legacy = readLegacyState()

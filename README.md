@@ -79,7 +79,7 @@ opencode auth login   # 选择 Meoo
 | 方式 | 适用场景 | 人工操作 |
 | :--- | :--- | :--- |
 | **浏览器授权（PKCE）** | 大多数用户（推荐） | 浏览器点击一次「授权」；身份、项目与云服务 AK 全自动获取 |
-| **复用本机登录态** | 已使用 `dsh-meoo-connect` 或 `meoo-proxy` | 无——严格只读 `$DSH_HOME/meoo/state.json` 或 `~/.meoo-proxy/config.json` |
+| **复用本机登录态** | 已使用 `dsh-meoo-connect` 或 `meoo-proxy` | 无——严格只读 `$DSH_HOME/meoo/state.json` 或 `~/.meoo-proxy/config.json`；复用后原工具需重新登录一次（refresh token 一次性轮换） |
 | **绑定网页 Cookie（每日登录）** | 需要开启每日自动签到 | 浏览器 `F12` → Network 复制 `meoo.com` 请求头中的整行 `Cookie:` 粘贴；仅补充 `webCookie`，保留原凭据 |
 | **手填项目服务 AK** | 多项目精确指定或免 OAuth | 在 `meoo.com` 打开项目 → 云服务，复制 `meoo_project_service_v1.` 开头的 AK 粘贴 |
 

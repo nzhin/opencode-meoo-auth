@@ -79,7 +79,7 @@ opencode auth login   # Select Meoo
 | Method | Best For | Manual Steps |
 | :--- | :--- | :--- |
 | **Browser OAuth (PKCE)** | Most users (recommended) | Click Authorize once in browser; identity, project, and service AK are resolved automatically |
-| **Reuse Local Session** | Existing `dsh-meoo-connect` / `meoo-proxy` users | None — strictly read-only lookup of `$DSH_HOME/meoo/state.json` or `~/.meoo-proxy/config.json` |
+| **Reuse Local Session** | Existing `dsh-meoo-connect` / `meoo-proxy` users | None — strictly read-only lookup of `$DSH_HOME/meoo/state.json` or `~/.meoo-proxy/config.json`; the source tool must sign in again after reuse (refresh tokens are single-use) |
 | **Bind Web Cookie (Daily Check-in)** | Users enabling daily login rewards | Copy full `Cookie:` header from `meoo.com` in DevTools → Network; only appends `webCookie`, preserving existing credentials |
 | **Manual Project Service AK** | Pinning a specific project without OAuth | Copy `meoo_project_service_v1.*` from `meoo.com` Project → Cloud Services |
 
